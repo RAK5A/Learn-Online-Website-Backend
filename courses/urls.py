@@ -17,4 +17,8 @@ urlpatterns = [
         name='lesson-complete',
     ),
     path('courses/<int:pk>/lessons/<int:lesson_id>/quiz/', views.LessonQuizView.as_view(), name='lesson-quiz'),
+    path('courses/<int:pk>/lessons/<int:lesson_id>/quiz/submit/', views.LessonQuizSubmitView.as_view(), name='lesson-quiz-submit'),
+    path('courses/<int:pk>/quiz/', views.CourseQuizView.as_view(), name='course-quiz'),
+    path('courses/<int:pk>/quiz/submit/', views.CourseQuizSubmitView.as_view(), name='course-quiz-submit'),
+    path('my-attempts/', views.MyAttemptsView.as_view(), name='my-attempts'),
 ]

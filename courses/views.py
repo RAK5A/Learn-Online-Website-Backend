@@ -4,7 +4,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .models import Course, Enrollment, Lesson, LessonProgress, Quiz
+from .models import Course, Enrollment, Lesson, LessonProgress, Quiz, Attempt
 from .permissions import IsStudent
 from .serializers import (
     CourseDetailSerializer,
@@ -12,6 +12,7 @@ from .serializers import (
     MyCourseSerializer,
     RegisterSerializer,
     QuizStudentSerializer,
+    AttemptSerializer,
 )
 
 
@@ -78,8 +79,9 @@ class CourseLearnView(APIView):
                 'content': lesson.content,
                 'order': lesson.order,
                 'completed': lesson.id in completed_ids,
+                'has_quiz': hasattr(lesson, 'quiz'),
             }
-            for lesson in course.lessons.all()
+            for lesson in course.lessons.select_related('quiz')
         ]
         return Response({
             'id': course.id,
@@ -122,5 +124,112 @@ class LessonQuizView(APIView):
         )
         if not Enrollment.objects.filter(student=request.user, course_id=pk).exists():
             raise PermissionDenied("You are not enrolled in this course. Please enroll into the course first.")
-        quiz = get_object_or_404(Quiz, lesson=Lesson)
+        quiz = get_object_or_404(Quiz, lesson=lesson)
         return Response(QuizStudentSerializer(quiz).data)
+
+
+class LessonQuizSubmitView(APIView):
+    permission_classes = [IsStudent]
+
+    def post(self, request, pk, lesson_id):
+        lesson = get_object_or_404(
+            Lesson, pk=lesson_id, course_id=pk, course__is_published=True
+        )
+        if not Enrollment.objects.filter(student=request.user, course_id=pk).exists():
+            raise PermissionDenied('You are not enrolled in this course.')
+        quiz = get_object_or_404(Quiz, lesson=lesson)
+
+        answers = request.data.get('answers', {})
+        if not isinstance(answers, dict):
+            return Response(
+                {'detail': 'answers must be an object.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        questions = quiz.questions.all()
+        score = 0
+        for question in questions:
+            chosen = answers.get(str(question.id))
+            try:
+                chosen_id = int(chosen)
+            except (TypeError, ValueError):
+                continue  # unanswered or invalid, counts as wrong
+            if question.choices.filter(id=chosen_id, is_correct=True).exists():
+                score += 1
+
+        total = questions.count()
+        Attempt.objects.create(
+            student=request.user, quiz=quiz, score=score, total=total
+        )
+        return Response({'score': score, 'total': total})
+
+
+def score_answers(quiz, answers):
+    """Count correct answers. answers looks like {"questionId": choiceId}."""
+    questions = quiz.questions.all()
+    score = 0
+    for question in questions:
+        chosen = answers.get(str(question.id))
+        try:
+            chosen_id = int(chosen)
+        except (TypeError, ValueError):
+            continue  # unanswered or invalid counts as wrong
+        if question.choices.filter(id=chosen_id, is_correct=True).exists():
+            score += 1
+    return score, questions.count()
+
+
+class CourseQuizMixin:
+    """Finds a course's final quiz and checks the student may open it."""
+
+    def get_quiz(self, request, pk):
+        course = get_object_or_404(Course, pk=pk, is_published=True)
+        if not Enrollment.objects.filter(student=request.user, course=course).exists():
+            raise PermissionDenied('You are not enrolled in this course.')
+        quiz = get_object_or_404(Quiz, course=course)
+
+        total = course.lessons.count()
+        done = LessonProgress.objects.filter(
+            student=request.user, lesson__course=course
+        ).count()
+        if total == 0 or done < total:
+            raise PermissionDenied('Complete all lessons to unlock the final quiz.')
+        return quiz
+
+
+class CourseQuizView(CourseQuizMixin, APIView):
+    permission_classes = [IsStudent]
+
+    def get(self, request, pk):
+        quiz = self.get_quiz(request, pk)
+        return Response(QuizStudentSerializer(quiz).data)
+
+
+class CourseQuizSubmitView(CourseQuizMixin, APIView):
+    permission_classes = [IsStudent]
+
+    def post(self, request, pk):
+        quiz = self.get_quiz(request, pk)
+        answers = request.data.get('answers', {})
+        if not isinstance(answers, dict):
+            return Response(
+                {'detail': 'answers must be an object.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        score, total = score_answers(quiz, answers)
+        Attempt.objects.create(
+            student=request.user, quiz=quiz, score=score, total=total
+        )
+        return Response({'score': score, 'total': total})
+
+
+class MyAttemptsView(generics.ListAPIView):
+    serializer_class = AttemptSerializer
+    permission_classes = [IsStudent]
+
+    def get_queryset(self):
+        return (
+            Attempt.objects.filter(student=self.request.user)
+            .select_related('quiz__lesson__course', 'quiz__course')
+            .order_by('-taken_at')
+        )

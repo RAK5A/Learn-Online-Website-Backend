@@ -3,7 +3,7 @@ from django.contrib.auth.models import Group
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
-from .models import Course, Lesson, LessonProgress, Quiz, Question, Choice
+from .models import Course, Lesson, LessonProgress, Quiz, Question, Choice, Attempt
 from .models import LessonProgress
 
 User = get_user_model()
@@ -100,3 +100,23 @@ class QuizStudentSerializer(serializers.ModelSerializer):
     class Meta:
         model = Quiz
         fields = ['id', 'title', 'questions']
+
+
+class AttemptSerializer(serializers.ModelSerializer):
+    quiz_title = serializers.CharField(source='quiz.title', read_only=True)
+    course_id = serializers.SerializerMethodField()
+    course_title = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Attempt
+        fields = ['id', 'quiz_title', 'course_id', 'course_title', 'score', 'total', 'taken_at']
+
+    def _course(self, obj):
+        quiz = obj.quiz
+        return quiz.course if quiz.course_id else quiz.lesson.course
+
+    def get_course_id(self, obj):
+        return self._course(obj).id
+
+    def get_course_title(self, obj):
+        return self._course(obj).title
