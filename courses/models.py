@@ -1,5 +1,6 @@
 from django.conf import settings
 from django.db import models
+from django.core.exceptions import ValidationError
 
 # Create your models here.
 class Course(models.Model):
@@ -33,8 +34,28 @@ class Lesson(models.Model):
 
 
 class Quiz(models.Model):
-    lesson = models.OneToOneField(Lesson, on_delete=models.CASCADE, related_name='quiz')
+    # A quiz belongs to EITHER one lesson OR the whole course (final quiz)
+    lesson = models.OneToOneField(
+        Lesson,
+        on_delete=models.CASCADE,
+        related_name='quiz',
+        null=True,
+        blank=True,
+    )
+    course = models.OneToOneField(
+        Course,
+        on_delete=models.CASCADE,
+        related_name='final_quiz',
+        null=True,
+        blank=True,
+    )
     title = models.CharField(max_length=200)
+
+    def clean(self):
+        if bool(self.lesson_id) == bool(self.course_id):
+            raise ValidationError(
+                'A quiz must belong to either a lesson or a course, not both or neither.'
+            )
 
     def __str__(self):
         return self.title
